@@ -152,6 +152,31 @@ export const CONSOLIDATION_SKIP_EXTERNAL_TOOL = true
  *  回滚：把这里改回 `false`（行为与改动前一致）。
  *  语义不变：仍在账本内（append-only 不删），只是不参与注入。 */
 export const INJECTION_SKIP_EXTERNAL_TOOL = true
+
+/** 工具输出转写（sourceClass === 'external_tool'）**不进主账本**（2026-11-07，写侧去冗余）。
+ *  姊妹项：蒸馏侧与注入侧两条读闸已在 2026-10-04 打开（上面两个常量）；这条补的是**写侧**。
+ *
+ *  背景（实测 2026-11-07，账本 29,635 条 evidence）：
+ *   · external_tool **15,997 条 = 54%**；真人来源（user_input + user_correction）只占 **9.2%**；
+ *   · 读侧两闸全开 ⇒ 这 15,997 条**永不蒸馏、永不注入**，是纯死重；
+ *   · 引用率：external_information 被 observation 引用 **2.4%**（375 / 15,964）；
+ *   · 形态规则实测只能识别 13%（回执类），其余 87% 是「有内容的工具输出」——
+ *     所以**不能按形态过滤**，只能按「存不存」来判。
+ *
+ *  **为什么可以不存：原文在会话日志里，且可精确回取。**
+ *  每条 evidence 的 source_ref = {"sessionEventId":"<sessionId>:<seq>"}；
+ *  2026-11-07 实测按该 seq 解压 session.v4.jsonl.zstd **逐字命中**。
+ *  会话日志现状：217 个现役文件 190.6 MB + 12 个归档文件 194.1 MB，**无清理策略**（无定时任务、settings 无 retention）。
+ *  ⇒ 账本里的 external_tool = 会话日志的**第二次拷贝**，不存它不丢任何信息。
+ *
+ *  **不是丢弃**：落 quarantined（记录 + 可审计 + service.release 可放行 + setState 可回滚），
+ *  符合 ADR-0001 append-only；需要时由蒸馏/反馈通道显式 promote 回主表。
+ *
+ *  取值：'quarantine'（默认）| 'shadow'（只加 reason，不改变落点）| 'off'（等同改动前）
+ *  回滚：改成 'off'。
+ *  验收判据：evidence 日增从 100–350 降到真人来源量级（估 <100/天）；
+ *            post-change 的 quarantined/external_tool 占比应接近 100%。 */
+export const WRITE_GUARD_EXTERNAL_TOOL_MODE = 'quarantine'
 /** 纯应答短消息（「继续」「重启好了」）不进蒸馏队列（2026-09-22）。
  *  背景：A1 收掉模型自产之后，蒸馏队列里只剩用户消息，而其中一大半是零信息的
  *  续跑/确认。送进 LLM 只会产出「用户 确认」类垃圾 observation（weaver wv-20260911-151

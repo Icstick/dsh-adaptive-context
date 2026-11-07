@@ -3,7 +3,7 @@
 // Read Guard：scope/state/sensitivity/authority-domain 过滤。
 // 全部确定性实现，不调用 LLM（OWASP AMG 参考：基础治理不需要为每次 read 再调模型）。
 
-import { MAX_EVIDENCE_CONTENT_CHARS, CLAIM_DOMAINS } from './constants.mjs'
+import { MAX_EVIDENCE_CONTENT_CHARS, CLAIM_DOMAINS, WRITE_GUARD_EXTERNAL_TOOL_MODE } from './constants.mjs'
 
 // --- 确定性 secret/PII 模式（保守，宁可 quarantine 也不放行） ---
 const SECRET_PATTERNS = [
@@ -117,9 +117,10 @@ export function authorityMayClaimDomain(authority, targetDomain) {
 /**
  * Write Guard 判定。
  * @param {object} ev - 候选 evidence（sourceClass/claimDomain/content/sensitivity...）
+ * @param {{externalToolMode?: 'off'|'shadow'|'quarantine'}} [opts]
  * @returns {{decision: 'allow'|'redact'|'quarantine'|'block', reasons: string[]}}
  */
-export function writeGuard(ev) {
+export function writeGuard(ev, opts = {}) {
   const reasons = []
 
   // 1. 权威约束：sourceClass 不允许的 claimDomain
@@ -155,6 +156,14 @@ export function writeGuard(ev) {
   if (ev.sensitivity === 'sensitive' && ev.sourceClass === 'external_tool') {
     reasons.push('sensitive content from external_tool')
     return { decision: 'quarantine', reasons }
+  }
+
+  // 6. 工具输出转写去冗余（2026-11-07）：原文在会话日志里，账本不必再存一份。
+  //    判据与回滚见 constants.mjs 的 WRITE_GUARD_EXTERNAL_TOOL_MODE 注释。
+  const etMode = opts.externalToolMode ?? WRITE_GUARD_EXTERNAL_TOOL_MODE
+  if (etMode !== 'off' && ev?.sourceClass === 'external_tool') {
+    reasons.push('external_tool duplicated in session log (retrievable via source_ref.sessionEventId)')
+    if (etMode === 'quarantine') return { decision: 'quarantine', reasons }
   }
 
   return { decision: 'allow', reasons }
