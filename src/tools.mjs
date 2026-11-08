@@ -102,7 +102,22 @@ export function queryLedgerForTool(deps, input = {}) {
   let observations = []
   if (input.includeObservation !== false && ledger && typeof ledger.listObservations === 'function') {
     try {
-      const obs = ledger.listObservations(scopeId) || []
+      let obs = ledger.listObservations(scopeId) || []
+      // 2026-11-08：observation 侧原来**完全没用 query 参数** —— 不论检索词是什么，
+      // 都按 observedAt 倒序取前 limit 条。于是 acp_query("dsh.cmd") / ("语速") / ("OLED")
+      // 返回同一批，看起来像「库里没有」，实际是查询根本没过滤。
+      // evidence 侧有 contentAnySubstr；observation 侧的 queryObservation 不支持内容过滤
+      // （只有 scope/state/domain/subject/predicate），所以这里按 substrs 做客户端过滤：
+      // 任一中文双字片段或整串出现在 text/subject/predicate 里即保留。
+      if (typeof input.query === 'string' && input.query.trim()) {
+        const needles = substrs(input.query.trim()) || []
+        if (needles.length) {
+          obs = obs.filter((o) => {
+            const hay = String(o?.text ?? '') + ' ' + String(o?.subject ?? '') + ' ' + String(o?.predicate ?? '')
+            return needles.some((n) => hay.includes(n))
+          })
+        }
+      }
       observations = obs
         .filter((o) => o && typeof o.text === 'string' && o.text.length > 0)
         // 2026-09-22 修复（W 机账本审计 §五）：listObservations 是 created_at ASC 的

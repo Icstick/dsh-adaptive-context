@@ -64,6 +64,28 @@ test('acp_query：observation 返回与开关', () => {
   assert.equal(noObs.observations.length, 0)
 })
 
+test('acp_query：observation 侧也吃 query 过滤（2026-11-08）', () => {
+  // 修之前：observation 侧**完全不看 query** —— 只按 observedAt 倒序取前 limit 条，
+  // 于是 acp_query("dsh.cmd") / ("语速") / ("OLED") 返回同一批，
+  // 看起来像「库里没有这条」，实际是查询根本没过滤。
+  const { ledger } = makeEnv()
+  const base = { claimDomain: 'user_fact', evidenceIds: [] }
+  ledger.upsertObservation({ ...base, subject: 'dsh', predicate: 'needs', text: '用户希望从 dsh.cmd 中删除 shim', observedAt: '2026-11-01T00:00:00.000Z' })
+  ledger.upsertObservation({ ...base, subject: 'voice', predicate: 'prefers', text: '用户偏好语速 -1 的语音速度', observedAt: '2026-11-02T00:00:00.000Z' })
+  ledger.upsertObservation({ ...base, subject: 'hw', predicate: 'plans', text: '计划购买 OLED 模块', observedAt: '2026-11-03T00:00:00.000Z' })
+
+  const all = queryLedgerForTool({ ledger }, {})
+  assert.equal(all.observations.length, 3, '不传 query 时全量')
+
+  const speed = queryLedgerForTool({ ledger }, { query: '语速' })
+  assert.equal(speed.observations.length, 1)
+  assert.equal(speed.observations[0].subject, 'voice')
+
+  const oled = queryLedgerForTool({ ledger }, { query: 'OLED' })
+  assert.equal(oled.observations.length, 1)
+  assert.equal(oled.observations[0].subject, 'hw')
+})
+
 test('acp_query：content 截断与 limit 生效', () => {
   const { ledger } = makeEnv()
   for (let i = 0; i < 5; i++) {
