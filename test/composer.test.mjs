@@ -76,6 +76,20 @@ test('renderSourceLabelled：带来源标签', () => {
   assert.ok(s.includes('用 pnpm'))
 })
 
+test('renderSourceLabelled：observation 过半衰期带年龄标注，evidence 不标（2026-11-08）', () => {
+  // 为什么只标注不降权：半衰期（observationHalfLifeDays=30）只影响**排序**，
+  // 候选少于配额时全都塞得进去 —— 三个月前的偏好和今天的结论并列，看不出谁新谁旧。
+  const now = new Date('2026-11-08T00:00:00Z').getTime()
+  const obs = (over) => ({ sourceClass: 'observation', claimDomain: 'user_preference', content: 'x', ...over })
+  const fresh = obs({ id: 'obs_fresh', observedAt: '2026-10-20T00:00:00Z' }) // 19 天
+  const old = obs({ id: 'obs_old', observedAt: '2026-04-20T00:00:00Z' })     // 202 天
+  const evi = { id: 'ev_old', sourceClass: 'evidence', claimDomain: 'style', content: 'y', observedAt: '2026-01-01T00:00:00Z' }
+  const s = renderSourceLabelled([fresh, old, evi], { now })
+  assert.ok(s.includes('[acp:observation | id=obs_fresh | domain=user_preference]'), '未过半衰期不标')
+  assert.ok(s.includes('| 202d]'), '过半衰期标天数')
+  assert.ok(s.includes('[acp:evidence | id=ev_old | domain=style]'), '证据是事实、不老化，不标年龄')
+})
+
 test('estimateTokens 中英分算（2026-09-02：旧 0.7 系数对中文低估 30-40%）', () => {
   // CJK 1.0 token/字：4 个汉字 = 4 token（旧实现给 3，注入预算长期账实不符）
   assert.equal(estimateTokens('你好世界'), 4)

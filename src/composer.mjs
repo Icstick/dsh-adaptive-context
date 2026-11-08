@@ -518,11 +518,25 @@ export function renderSourceLabelled(items, opts = {}) {
       bannerShown = true
     }
     const sessionTag = isCross ? ' | session=' + shortSessionId(sid) : ''
+    // 2026-11-08：observation 类带年龄标注。
+    // 为什么：观察轨本来就有半衰期衰减（observationHalfLifeDays=30，见中段 utility 计算），
+    // 但那是**排序**权重，不是准入阈值——候选只有十几条、配额有 540 token 时全都塞得进去，
+    // 于是三个月前的「计划采购 OLED 模块」和今天的结论并列摆着，看不出谁新谁旧。
+    // 只标注、不降权也不丢弃：模型自己判断，别替它决定。
+    // 阈值 30 天与半衰期同值——过了半衰期就该显式提一句。
+    let ageTag = ''
+    if (cand.sourceClass === 'observation' && cand.observedAt) {
+      const t = new Date(cand.observedAt).getTime()
+      if (Number.isFinite(t)) {
+        const d = Math.floor(((opts.now ?? Date.now()) - t) / 86400000)
+        if (d >= 30) ageTag = ' | ' + d + 'd'
+      }
+    }
     // B14-1（2026-09-12）：短标签候选（规则）只渲染 `[rule]`——id/domain 元数据对模型无用，
     // 完整溯源走 ledger（rule 表 + audit）。长标签行维持原格式（证据 id 有追溯价值）。
     const label = cand.shortLabel === true
       ? `[${cand.sourceClass ?? 'acp'}]`
-      : `[acp:${cand.sourceClass ?? 'evidence'} | id=${cand.id} | domain=${cand.claimDomain ?? ''}${sessionTag}]`
+      : `[acp:${cand.sourceClass ?? 'evidence'} | id=${cand.id} | domain=${cand.claimDomain ?? ''}${sessionTag}${ageTag}]`
     lines.push(label + ' ' + cand.content)
   }
   return lines.join('\n')
