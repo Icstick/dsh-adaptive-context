@@ -434,6 +434,29 @@ export function openEvidenceLedger(opts = {}) {
     return { items: rows.map(toEvidence), total }
   }
 
+  /**
+   * 批量取证据的来源会话：evidenceId -> sessionId（缺省空串）。
+   *
+   * 用途：observation 表没有 session_id 列，但它的 evidence_ids 指向原始证据。
+   * composer 的跨会话闸门要判断「这条蒸馏结论是不是只来自别的会话」，
+   * 靠这个把跨度算出来，而不是每一步逐条查。
+   *
+   * 分批是因为 SQLite 的绑定参数有上限（老版本 999）。
+   */
+  function sessionIdsByEvidenceIds(ids) {
+    const out = new Map()
+    if (!Array.isArray(ids) || ids.length === 0) return out
+    const unique = [...new Set(ids.filter((x) => typeof x === 'string' && x !== ''))]
+    const CHUNK = 400
+    for (let i = 0; i < unique.length; i += CHUNK) {
+      const slice = unique.slice(i, i + CHUNK)
+      const marks = slice.map(() => '?').join(',')
+      const rows = db.prepare('SELECT id, session_id FROM evidence WHERE id IN (' + marks + ')').all(...slice)
+      for (const r of rows) out.set(r.id, r.session_id ?? '')
+    }
+    return out
+  }
+
   /** 去重候选：同 contentHash 的已有证据（供 idempotency 审计） */
   function byContentHash(contentHash) {
     return db.prepare('SELECT * FROM evidence WHERE content_hash = ?').all(contentHash).map(toEvidence)
@@ -750,7 +773,7 @@ export function openEvidenceLedger(opts = {}) {
 
   return {
     db, dbPath,
-    append, getById, setState, updateMetadata, query, byContentHash, listActive, stats,
+    append, getById, setState, updateMetadata, query, byContentHash, sessionIdsByEvidenceIds, listActive, stats,
     getMeta, setMeta,
     upsertObservation, getObservationById, queryObservation, listObservations, getObservationLineage,
     candidateStore, auditStore, ruleStore,

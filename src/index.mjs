@@ -629,9 +629,31 @@ export function apply(ctx, config = {}) {
             scopeId,
             support: profileSupport,
           })
-          observationCandidates = keptObservations
-            .filter((o) => !isProfileDomain(o.claimDomain))
-            .map((o) => observationToCandidate(o, scopeId))
+          // 2026-11-21（B3）：算出每条 observation 的证据来源会话跨度。
+          //
+          // 为什么需要：observation 表没有 session_id 列，composer 的跨会话闸门只看
+          // cand.sessionId —— 空值直接放行。结果「只来自某一个会话」的蒸馏结论享受着
+          // 跟全局稳定画像一样的待遇（2026-11-20 折叠工件里 12 条约束有 8 条来自别的会话）。
+          // 这里把跨度预先算好，让闸门有判据可用，不必每步逐条回查。
+          const nonProfileObservations = keptObservations.filter((o) => !isProfileDomain(o.claimDomain))
+          let observationSessionMap = new Map()
+          try {
+            const allEvidenceIds = [...new Set(nonProfileObservations.flatMap((o) => o.evidenceIds ?? []))]
+            if (allEvidenceIds.length > 0 && typeof ledger.sessionIdsByEvidenceIds === 'function') {
+              observationSessionMap = ledger.sessionIdsByEvidenceIds(allEvidenceIds)
+            }
+          } catch (err) {
+            // 拿不到就退回旧行为（sourceSessions 为空 = 不过闸门），不影响注入可用性
+            ctx.logger?.debug?.('[acp] observation source sessions unavailable: '
+              + (err instanceof Error ? err.message : String(err)))
+          }
+          observationCandidates = nonProfileObservations.map((o) => {
+            const candidate = observationToCandidate(o, scopeId)
+            const sourceSessions = [...new Set((o.evidenceIds ?? [])
+              .map((id) => observationSessionMap.get(id))
+              .filter((sid) => typeof sid === 'string' && sid !== ''))]
+            return { ...candidate, sourceSessions }
+          })
           if (ephemeralMode !== 'off' && ephemeralDropped > 0) {
             ctx.logger?.debug?.('[acp] ephemeral_preference mode=' + ephemeralMode
               + ' dropped=' + ephemeralDropped + ' kept=' + observationCandidates.length)

@@ -281,16 +281,41 @@ export function compose(rawCandidates, opts = {}) {
   if (opts.currentSessionId) {
     for (const cand of eligible) {
       const sid = typeof cand.sessionId === 'string' ? cand.sessionId : ''
-      const isCross = sid !== '' && sid !== opts.currentSessionId
+      let isCross = sid !== '' && sid !== opts.currentSessionId
+      let crossSourceSessions = null
+
+      // 2026-11-21（B3）：没有单值 sessionId、但带证据来源跨度的候选（observation），
+      // 用「来源是否只来自别的会话」判，不再一律放行。
+      // 背景：observation 表无 session_id 列，旧逻辑 sid='' → isCross=false → 直接放行，
+      // 于是「只来自某一个会话」的蒸馏结论也进了别的会话（2026-11-20 工件里的污染）。
+      if (!isCross && sid === '' && Array.isArray(cand.sourceSessions) && cand.sourceSessions.length > 0) {
+        if (!cand.sourceSessions.includes(opts.currentSessionId)) {
+          isCross = true
+          crossSourceSessions = cand.sourceSessions
+        }
+      }
+
       if (!isCross) { sessionFiltered.push(cand); continue }
       const policy = opts.crossSessionPolicy ?? 'non-instructional'
       if (policy === 'none') {
         telemetry.dropped.push({ id: cand.id, reason: 'cross-session-blocked' })
         continue
       }
-      const instructional = cand.sourceClass === 'user_input' || cand.sourceClass === 'user_correction'
+
+      // 指令性判定：原来看 sourceClass。2026-11-21 补一条 ——
+      // 来源只有**单个会话**的 observation 也算指令性：它不是跨会话长出来的画像，
+      // 只是那一次会话里的结论，放进别的会话等于拿别人的上下文套近乎。
+      // 多会话来源才按「稳定画像」放行（仍降权）。
+      const singleSessionObservation = crossSourceSessions !== null && crossSourceSessions.length <= 1
+      const instructional = cand.sourceClass === 'user_input'
+        || cand.sourceClass === 'user_correction'
+        || singleSessionObservation
+
       if (policy === 'non-instructional' && instructional) {
-        telemetry.dropped.push({ id: cand.id, reason: 'cross-session-instructional' })
+        telemetry.dropped.push({
+          id: cand.id,
+          reason: singleSessionObservation ? 'cross-session-single-observation' : 'cross-session-instructional',
+        })
         continue
       }
       sessionFiltered.push({ ...cand, crossSession: true })
