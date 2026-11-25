@@ -249,7 +249,10 @@ function makeSection(scope) {
  *     故改为命令式 ctx.inject(['settingsScope'], …)：服务不存在时回调不触发，
  *     条目照常激活，0.1.7 上不注册自绘卡片。全程 fail-open，绝不抛出。
  */
-function apply(ctx) {
+function apply(ctx, opts = {}) {
+  // 合体包（dsh-context-pipeline）用 opts.skipBundleCard 跳过本页的 bundle 卡，
+  // 由包入口统一注册一张组合卡，避免两页同 key 互相覆盖（2026-11-20）。
+  if (opts.skipBundleCard !== true) {
   // ---- 0.1.7：侧栏「插件」页的 bundle 配置卡 ----
   // 宿主按 host 侧 Config 的 .volatile() 字段投影出 form；slot key 必须是 bundle 包名。
   // 命令式注入：0.1.6 没有 configForms → 回调不触发，条目照常激活（fail-open）。
@@ -267,6 +270,7 @@ function apply(ctx) {
       } catch { /* fail-open：插件页卡片注册失败不影响条目激活 */ }
     })
   } catch { /* fail-open：configForms 命令式注入本身失败也不外抛 */ }
+  }
 
   // ---- 0.1.6 兼容：设置面板顶层 section（0.1.7 无 settingsScope，回调不触发）----
   try {
@@ -285,5 +289,7 @@ function apply(ctx) {
 
 // 'settingsScope' 不在静态 inject 里 —— 它在 0.1.7 不存在，列上会 gate 掉整个条目。
 exports.inject = ['slots']
+// 合体包入口组装组合卡用（2026-11-20）
+exports.makeSection = makeSection
 // build.mjs 模板注入 exports.apply
 exports.apply = apply
