@@ -29,6 +29,13 @@ export const OBSERVATION_STATES = Object.freeze([
   //   - 放行 = 翻回 active：scripts/ledger-import.mjs --release <manifest> --apply；
   //   - 与 evidence 的 quarantined 同义：记录但不可注入。
   'quarantined',
+  // C8（2026-10-05 千寻）：**冷存态**。planArchival 从 09-22 起就在算「哪些该归档」，
+  // 但一直没有落点——scripts/dream.mjs 的 applyPlan 只把它记成 dream_run.archived 的一个数字，
+  // 从不执行。那个数字因此是误导的：它说的是「本该归档多少」，而实际一条都没动。
+  // 语义与 superseded / quarantined 一致：**只翻状态，不删数据**（append-only 铁律）。
+  // 读侧只取 active，故 archived 天然不进注入面；它的用处是让「老掉的」在统计与后续扫描
+  // 里与「还活着的」分开。迁移默认不执行，要 --apply 且显式开开关。
+  'archived',
 ])
 
 /** Observation 正文（浓缩认知）上限（字符）；原始大内容留在 Evidence（8000） */

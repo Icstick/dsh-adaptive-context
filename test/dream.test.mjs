@@ -8,7 +8,7 @@ import { join } from 'node:path'
 import { openEvidenceLedger } from '../src/store.mjs'
 import {
   normalizeForCluster, bigramSet, similarity, clusterObservations,
-  occurrenceStats, decideState, candidateMemoryIdOf, planArchival, runDream,
+  occurrenceStats, decideState, candidateMemoryIdOf, planArchival, runDream, applyArchival,
 } from '../src/dream.mjs'
 import { parseArgs, readRows, applyPlan } from '../scripts/dream.mjs'
 
@@ -178,5 +178,44 @@ test('落库端到端：dry-run 零写入；apply 只写候选池与台账，obs
 
   // observation 一条不动（物理分离）
   assert.equal(ledger.queryObservation({}).total, 2)
+  ledger.close()
+})
+
+test('applyArchival：只产出 observation 动作；evidence 只报不迁；排序确定', () => {
+  const r = applyArchival({ observations: ['o2', 'o1'], evidence: ['e1', 'e2'] })
+  assert.deepEqual(r.targets.map((t) => t.id), ['o1', 'o2'], '按 id 排序，与输入顺序无关')
+  assert.ok(r.targets.every((t) => t.table === 'observation' && t.to === 'archived'))
+  assert.equal(r.stats.evidenceSkipped, 2, 'evidence 不迁，但条数显式暴露')
+  assert.deepEqual(applyArchival({}).targets, [], '空计划 → 空动作')
+  assert.deepEqual(applyArchival().targets, [], '不传参也不抛')
+})
+
+test('C8 归档落库：默认不动；--archive 只把 superseded 标 archived，active 与行数不变', (t) => {
+  const dir = mkdtempSync(join(tmpdir(), 'acp-dream-arch-'))
+  t.after(() => rmSync(dir, { recursive: true, force: true }))
+  const ledger = openEvidenceLedger({ dir })
+  const EV2 = { sensitivity: 'private', confidence: 0.9, durability: 0.5, sourceClass: 'user_input', authority: 'user_explicit', claimDomain: 'user_preference' }
+  const e1 = ledger.append({ ...EV2, content: 'a', observedAt: '2026-01-01T00:00:00.000Z', sourceRef: { sessionEventId: 's1:1' } })
+  const e2 = ledger.append({ ...EV2, content: 'b', observedAt: '2026-01-02T00:00:00.000Z', sourceRef: { sessionEventId: 's2:1' } })
+  // 同键 upsert → 第二条把第一条 supersede
+  ledger.upsertObservation({ scopeId: 'user-global', subject: 'S', predicate: 'P', claimDomain: 'user_preference', text: '旧', evidenceIds: [e1.id], observedAt: '2026-01-01T00:00:00.000Z' })
+  ledger.upsertObservation({ scopeId: 'user-global', subject: 'S', predicate: 'P', claimDomain: 'user_preference', text: '新', evidenceIds: [e2.id], observedAt: '2026-01-02T00:00:00.000Z' })
+  const sup = ledger.queryObservation({ state: 'superseded' }).items[0]
+  assert.ok(sup, '必须有一条被 supersede')
+  // observation 没有 superseded_at；planArchival 用 created_at 做下界，推到 TTL 之外
+  ledger.db.prepare('UPDATE observation SET created_at = ? WHERE id = ?').run(Date.parse('2026-01-01T00:00:00.000Z'), sup.id)
+  const plan = runDream(readRows(ledger))
+  assert.equal(plan.archival.observations.length, 1, 'planArchival 应列出这一条')
+
+  const snap = () => ledger.queryObservation({}).items.map((o) => o.id + ':' + o.state).sort()
+  const before = snap()
+  applyPlan(ledger, plan)
+  assert.deepEqual(snap(), before, '默认（不带 archive）不动 observation')
+
+  const res = applyPlan(ledger, plan, { archive: true })
+  assert.equal(res.archivedApplied, 1)
+  assert.equal(ledger.queryObservation({}).total, 2, '不删行')
+  assert.equal(ledger.queryObservation({ state: 'active' }).total, 1, 'active 不动')
+  assert.equal(ledger.queryObservation({ state: 'archived' }).total, 1)
   ledger.close()
 })

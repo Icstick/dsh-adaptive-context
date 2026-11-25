@@ -4,7 +4,8 @@
 //
 // 纪律：
 //   1. **默认 dry-run**：不给 --apply 只打印计划，一行都不写。
-//   2. **物理分离**：只写 candidate_memory 与 dream_run，**绝不写 observation**。
+//   2. **物理分离**：默认只写 candidate_memory 与 dream_run，**不写 observation**；
+//      例外是 C8 归档（--archive）：只把 superseded 的旧 observation 标成 archived，不删行、不动 active。
 //      「候选绝不直接变成 observation」是「错误知识被自动晋升」的唯一硬防线。
 //   3. **不覆盖人的决定**：库里已是 approved/rejected 的候选，重跑只更新统计字段。
 //   4. 零 LLM、零新依赖。
@@ -19,7 +20,7 @@ import { existsSync } from 'node:fs'
 import { resolveDshHome } from '../src/home.mjs'
 import { DEFAULT_DB_NAME, DREAM_ARCHIVE_DAYS } from '../src/constants.mjs'
 import { openEvidenceLedger } from '../src/store.mjs'
-import { runDream } from '../src/dream.mjs'
+import { runDream, applyArchival } from '../src/dream.mjs'
 
 export function parseArgs(argv) {
   const a = {}
@@ -34,6 +35,7 @@ export function parseArgs(argv) {
     apply: a.apply === '1' || a.apply === 'true',
     ttlDays: Number(a['ttl-days'] || 0) || DREAM_ARCHIVE_DAYS,
     json: a.json === '1' || a.json === 'true',
+    archive: a.archive === '1' || a.archive === 'true',
   }
 }
 
@@ -51,8 +53,20 @@ export function readRows(ledger) {
   return { observations, evidence }
 }
 
-/** 落库：写候选池（幂等）+ 台账 + audit。绝不碰 observation。 */
-export function applyPlan(ledger, plan) {
+/** C8：把 applyArchival 的动作落到 observation（只 superseded→archived，不删行）。 */
+export function applyArchivedObservations(ledger, plan, opts = {}) {
+  if (!opts.archive) return 0
+  const { targets } = applyArchival(plan.archival)
+  if (!targets.length) return 0
+  const stmt = ledger.db.prepare("UPDATE observation SET state='archived' WHERE id=? AND state='superseded'")
+  let n = 0
+  for (const t of targets) n += Number(stmt.run(t.id).changes) || 0
+  return n
+}
+
+/** 落库：写候选池（幂等）+ 台账 + audit；--archive 时另做归档标记。 */
+export function applyPlan(ledger, plan, opts = {}) {
+  const archivedApplied = applyArchivedObservations(ledger, plan, opts)
   let inserted = 0
   let updated = 0
   for (const c of plan.candidates) {
@@ -79,9 +93,10 @@ export function applyPlan(ledger, plan) {
       clusters: plan.stats.clusters, consensus: plan.stats.consensus,
       archivedObservations: plan.archival.stats.staleObservations,
       archivedEvidence: plan.archival.stats.staleEvidence,
+      archivedApplied,
     },
   })
-  return { runId, inserted, updated }
+  return { runId, inserted, updated, archivedApplied }
 }
 
 function render(plan, opts) {
@@ -104,6 +119,7 @@ function render(plan, opts) {
   L.push('[冷存清单（只标记，不删）]')
   L.push('  superseded observation: ' + plan.archival.stats.staleObservations + ' 条（TTL 前于 ' + plan.archival.stats.cutoffIso.slice(0, 10) + '）')
   L.push('  quarantined evidence:   ' + plan.archival.stats.staleEvidence + ' 条')
+  L.push('  归档动作: ' + applyArchival(plan.archival).targets.length + ' 条（--archive 才落库；只标 archived，不删）')
   return L.join('\n')
 }
 
@@ -132,8 +148,8 @@ function main() {
       if (!opts.json) console.log('\n[DRY-RUN] 未改动任何行。加 --apply 落库（只写 candidate_memory / dream_run）。')
       return
     }
-    const res = applyPlan(ledger, plan)
-    console.log('[dream] 已落库：候选 新增 ' + res.inserted + ' / 更新 ' + res.updated + '，run id=' + res.runId)
+    const res = applyPlan(ledger, plan, { archive: opts.archive })
+    console.log('[dream] 已落库：候选 新增 ' + res.inserted + ' / 更新 ' + res.updated + '，归档 ' + res.archivedApplied + ' 条，run id=' + res.runId)
   } finally {
     ledger.close()
   }
