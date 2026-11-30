@@ -238,6 +238,23 @@ test('完整链路：pending 候选 → approval 审批 → promoted（pre-step 
   assert.equal(collectPendingPromotions(ledger).length, 0)
 })
 
+test('promotionApproval=auto：跳过审批门直接提升（不弹 acp.promotion）', async (t) => {
+  const { ledger } = fresh(t)
+  const ev = seedStyleEvidence(ledger)
+  ledger.updateMetadata(ev.id, { reviewStatus: PENDING_PROMOTION })
+  const expression = createExpression({ ledger, promotionApproval: 'auto' })
+  let asked = 0
+  const approval = { request: async () => { asked += 1; return 'rejected' } }
+  const row = await expression.requestPromotion(
+    { id: ev.id, content: ev.content, claimDomain: ev.claimDomain, sourceRef: ev.sourceRef },
+    mockCtx(approval),
+    mockAgent(),
+  )
+  assert.equal(asked, 0, 'auto 模式不应发起审批请求')
+  assert.equal(row.metadata.reviewStatus, 'promoted')
+  assert.equal(collectPendingPromotions(ledger).length, 0)
+})
+
 test('requestPromotion：candidate 无 id → 静默跳过不抛错', async (t) => {
   const { ledger } = fresh(t)
   const expression = createExpression({ ledger })

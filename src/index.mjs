@@ -69,6 +69,12 @@ export const Config = z.object({
   // rrf = 两路各自排序后 Reciprocal Rank Fusion——异构分数不做尺度相加。
   // 默认不切换：排序变化需要先有对照数据（见 docs/design/COMPOSER.md §4.1）。
   fusion: z.union([z.const('weighted'), z.const('rrf')]).default('weighted').volatile(),
+  // 2026-11-26：expression promotion 的审批门。
+  //   ask（默认）—— 保持「决策 5B=approval 审批门」，每次提升弹一次审批；
+  //   auto —— 跳过审批直接提升，审计 reason 记 'auto-approval'。
+  // 动机：ACP promotion 是后台记账动作，不是用户发起的工具调用；ask 策略下它会反复弹
+  // 「acp.promotion 需要授权」，把真正的工具审批淹掉。
+  promotionApproval: z.union([z.const('ask'), z.const('auto')]).default('ask').volatile(),
   // 子代理会话降权（2026-08-30 决策 D2）：session.header.origin==='subagent' 时
   // kind='user' 的消息（父 agent 派发 prompt）降权为 agent_inference（记录但 quarantine），
   // 避免父任务书冒充用户指令。
@@ -380,6 +386,7 @@ export function apply(ctx, config = {}) {
     auditStore: ledger.auditStore,
     views,
     scopeId: scopeOf(ctx),
+    promotionApproval: config?.promotionApproval ?? 'ask',
   })
 
   // --- 设置页 namespace 注册：dsh 0.1.7（#4587）移除了 settings.register，整块删除（2026-09-25）。

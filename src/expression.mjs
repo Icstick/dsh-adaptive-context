@@ -304,6 +304,19 @@ export function isNeverApprovalPolicy(ctx, session) {
 export async function requestPromotionImpl(candidate, ctx, ledger, agent, deps = {}) {
   const evidenceId = candidate?.id
   if (!evidenceId) return null
+  // 2026-11-26：promotionApproval='auto' 时跳过审批门直接提升。
+  // 动机：ACP 的 promotion 是后台记账动作，不是用户发起的工具调用；在 ask 策略下
+  // 它会在会话里反复弹「acp.promotion 需要授权」，把真正的工具审批淹掉。
+  // 默认仍是 'ask'（保持「决策 5B=approval 审批门」），只有显式配置才放行。
+  if ((deps.promotionApproval ?? 'ask') === 'auto') {
+    if (deps.candidateStore) {
+      return promoteEvidence(deps.ledger, deps.candidateStore, deps.auditStore, deps.views, deps.scopeId, evidenceId, {
+        actor: 'system',
+        reason: 'auto-approval',
+      })
+    }
+    return applyPromotionDecision(ledger, evidenceId, 'promoted')
+  }
   const approval = typeof ctx?.get === 'function' ? ctx.get('approval') : undefined
   if (!approval || typeof approval.request !== 'function' || !agent) {
     ctx?.logger?.debug?.('[acp] approval unavailable; promotion skipped (evidence ' + evidenceId + ')')
@@ -349,8 +362,8 @@ export async function requestPromotionImpl(candidate, ctx, ledger, agent, deps =
  * @param {object} [deps.views] - createViews 句柄（B3）
  * @param {string} [deps.scopeId] - 默认 'user-global'
  */
-export function createExpression({ ledger, candidateStore = null, auditStore = null, views = null, scopeId = 'user-global' }) {
-  const deps = { ledger, candidateStore, auditStore, views, scopeId }
+export function createExpression({ ledger, candidateStore = null, auditStore = null, views = null, scopeId = 'user-global', promotionApproval = 'ask' }) {
+  const deps = { ledger, candidateStore, auditStore, views, scopeId, promotionApproval }
   return {
     applyPromotionDecision: (evidenceId, decision) => applyPromotionDecision(ledger, evidenceId, decision),
     collectPendingPromotions: () => collectPendingPromotions(ledger),
