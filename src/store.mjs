@@ -101,7 +101,8 @@ CREATE TABLE IF NOT EXISTS observation (
   supersedes    TEXT NOT NULL DEFAULT '[]',  -- JSON array（方案甲：直接前驱）
   state         TEXT NOT NULL DEFAULT 'active',
   observed_at   TEXT NOT NULL,
-  created_at    INTEGER NOT NULL
+  created_at    INTEGER NOT NULL,
+  source_sessions TEXT NOT NULL DEFAULT '[]'  -- v8：来源会话集（蒸馏时由源 evidence.session_id 汇总；空=未知，读侧按旧行为放行）
 );
 
 CREATE INDEX IF NOT EXISTS idx_observation_scope ON observation (scope_id);
@@ -240,6 +241,7 @@ export function openEvidenceLedger(opts = {}) {
   // SCHEMA 全部 CREATE TABLE IF NOT EXISTS，不破坏既有表；新库亦走此路径写入当前版本号。
   migrateSessionId(db)
   migrateObservationAuthority(db)
+  migrateObservationSourceSessions(db)
   if (existingVersion !== SCHEMA_VERSION) {
     db.prepare('INSERT OR REPLACE INTO acp_meta (key, value) VALUES (?, ?)').run('schema_version', String(SCHEMA_VERSION))
   }
@@ -501,8 +503,8 @@ export function openEvidenceLedger(opts = {}) {
 
   const insertObservationStmt = db.prepare(`
     INSERT OR IGNORE INTO observation (
-      id, scope_id, subject, predicate, claim_domain, authority, text, evidence_ids, supersedes, state, observed_at, created_at
-    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      id, scope_id, subject, predicate, claim_domain, authority, text, evidence_ids, supersedes, state, observed_at, created_at, source_sessions
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
   `)
 
   // 稳定派生 id：同键 + 同正文 + 同证据集重派生天然幂等（重复写不产生新行）。
@@ -539,6 +541,8 @@ export function openEvidenceLedger(opts = {}) {
     if (text.length > MAX_OBSERVATION_TEXT_CHARS) text = text.slice(0, MAX_OBSERVATION_TEXT_CHARS)
     const claimDomain = input.claimDomain
     const evidenceIds = Array.isArray(input.evidenceIds) ? input.evidenceIds.map(String) : []
+    // v8：来源会话集 = 源证据 session_id 去重（空 = 未知；读侧据此判跨会话）
+    const sourceSessions = resolveObservationSourceSessions(db, evidenceIds)
     // P3（PLAN-S2 §8.3）：observation 的权威来自溯源证据（蒸馏产物 ≠ 原始 evidence）。
     // 显式 authority（import 恢复等）优先；缺省按 evidenceIds 聚合（deterministic）。
     let authority = null
@@ -580,6 +584,7 @@ export function openEvidenceLedger(opts = {}) {
         text,
         JSON.stringify(evidenceIds), JSON.stringify(supersedes), 'active',
         input.observedAt ?? new Date().toISOString(), Date.now(),
+        JSON.stringify(sourceSessions),
       )
       auditStore.appendAudit({
         op: 'observation-upsert',
@@ -838,6 +843,55 @@ function migrateObservationAuthority(db) {
 }
 
 /**
+ * v7 → v8 迁移：observation 表加 source_sessions（来源会话集）+ 存量一次性回填。
+ *
+ * 为什么需要：distill 出来的 observation 不带归属，composer 的跨会话闸门看不见它
+ * （b3-memory-channel-design-20261121 的根因）。composer 侧判据早已写好
+ * （composer.mjs:291 读 cand.sourceSessions），缺的是「谁把这一列填上」。
+ *
+ * 幂等：列已存在则 no-op；回填用 acp_meta 标记只跑一次。
+ * 口径：由 evidence_ids JOIN evidence.session_id 去重；解析不出的保持 '[]' = 未知，
+ * 读侧按旧行为放行（fail-open），不因为迁移失败就把存量记忆全挡掉。
+ */
+function migrateObservationSourceSessions(db) {
+  const cols = db.prepare('PRAGMA table_info(observation)').all()
+  if (!cols.some((c) => c.name === 'source_sessions')) {
+    db.exec("ALTER TABLE observation ADD COLUMN source_sessions TEXT NOT NULL DEFAULT '[]'")
+  }
+  const done = db.prepare('SELECT value FROM acp_meta WHERE key = ?').get('backfill_source_sessions')
+  if (done && done.value === '1') return
+  const rows = db.prepare("SELECT id, evidence_ids FROM observation WHERE source_sessions = '[]'").all()
+  const upd = db.prepare('UPDATE observation SET source_sessions = ? WHERE id = ?')
+  const sess = db.prepare("SELECT DISTINCT session_id FROM evidence WHERE id = ? AND session_id <> ''")
+  let filled = 0
+  for (const r of rows) {
+    let ids = []
+    try { ids = JSON.parse(r.evidence_ids) } catch { continue }
+    if (!Array.isArray(ids) || ids.length === 0) continue
+    const set = new Set()
+    for (const eid of ids) for (const row of sess.all(String(eid))) set.add(row.session_id)
+    if (set.size > 0) { upd.run(JSON.stringify([...set].sort()), r.id); filled += 1 }
+  }
+  db.prepare('INSERT OR REPLACE INTO acp_meta (key, value) VALUES (?, ?)').run('backfill_source_sessions', '1')
+  return { filled, scanned: rows.length }
+}
+
+/**
+ * v8：从源证据汇总来源会话集（去重、排序保证确定性）。
+ * 空数组 = 未知（无源证据 / 源证据无会话归属），读侧按旧行为放行。
+ * @param {object} db
+ * @param {string[]} evidenceIds
+ * @returns {string[]}
+ */
+function resolveObservationSourceSessions(db, evidenceIds) {
+  if (!Array.isArray(evidenceIds) || evidenceIds.length === 0) return []
+  const stmt = db.prepare("SELECT DISTINCT session_id FROM evidence WHERE id = ? AND session_id <> ''")
+  const set = new Set()
+  for (const id of evidenceIds) for (const row of stmt.all(String(id))) set.add(row.session_id)
+  return [...set].sort()
+}
+
+/**
  * Observation 溯源权威聚合（P3，PLAN-S2 §8.3；2026-09-09 改为非放大）。
  *
  * 秩序 = authority 的"用户确定性"排序：纠正 > 用户显式声明 > 系统策略 > 外部信息
@@ -929,6 +983,7 @@ function toObservation(r) {
     text: r.text,
     evidenceIds: JSON.parse(r.evidence_ids),
     supersedes: JSON.parse(r.supersedes),
+    sourceSessions: JSON.parse(r.source_sessions ?? '[]'),
     state: r.state,
     observedAt: r.observed_at,
     createdAt: r.created_at,

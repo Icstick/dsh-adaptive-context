@@ -53,6 +53,9 @@ export function observationToCandidate(o, fallbackScopeId) {
     observedAt: o.createdAt ?? o.observedAt,
     sourceRef: { kind: 'observation', evidenceIds: o.evidenceIds ?? [] },
     evidenceIds: o.evidenceIds ?? [],
+    // v8：来源会话集。composer.mjs:291 用它判跨会话（此前该判据有代码、无数据）。
+    // 空数组 = 未知 → 维持旧的放行语义，不因缺归属而误挡。
+    sourceSessions: Array.isArray(o.sourceSessions) ? o.sourceSessions : [],
     isObservation: true,
     backlinkTier: backlink.tier,
     backlinkForeign: backlink.foreign === true,

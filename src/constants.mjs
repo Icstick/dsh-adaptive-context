@@ -8,7 +8,7 @@ import { createHash } from 'node:crypto'
 // 存量库 ALTER TABLE，旧行 authority=NULL（读侧回退 single_observation）。
 // v6（2026-09-07，T4 M4.1）：新增 rule 表（反馈通道规则——独立一等对象，
 // evidence_ids 互链；draft/active/rejected/superseded 状态机）。
-export const SCHEMA_VERSION = 7
+export const SCHEMA_VERSION = 8
 export const DEFAULT_DB_NAME = 'acp-ledger.db'
 
 /** Evidence 状态机 */
