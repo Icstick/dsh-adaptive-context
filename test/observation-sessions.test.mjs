@@ -128,3 +128,10 @@ test('闸门：sourceSessions 为空 → 维持旧行为放行（fail-open，不
   })
   assert.equal(r.items.length, 1)
 })
+test('v8：append 默认用 observed_at 填 valid_from（显式传入优先）', (t) => {
+  const { ledger } = freshLedger(t)
+  const a = ledger.append(evInput('session-A', '默认锚点'))
+  assert.equal(a.row.validFrom, a.row.observedAt, '未显式传入时 valid_from 应等于 observed_at')
+  const b = ledger.append({ ...evInput('session-A', '显式锚点'), validFrom: '2020-01-01T00:00:00.000Z' })
+  assert.equal(b.row.validFrom, '2020-01-01T00:00:00.000Z', '显式 validFrom 必须优先')
+})
