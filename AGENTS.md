@@ -6,7 +6,7 @@
 
 dsh-adaptive-context（ACP）：DeepSeek Harness 的上下文控制面插件。核心 = 跨会话**证据账本**（append-only SQLite）+ 治理（authority 分级）+ pre-step **Context Composer** 注入 + **Profile 用户画像** + **Dreaming 离线巩固**。用户通过它把「事实/偏好/纠正」沉淀为跨会话记忆，注入预算受三级承诺约束（MVP≤900 / v0.1≤1200 tokens/step）。
 
-当前账本 schema **v7**；全量测试 **500+ 例**（`node --test "test/*.test.mjs"`）。
+当前账本 schema **v8**（v8 = observation.source_sessions 来源会话集）；全量测试 **500+ 例**（`node --test "test/*.test.mjs"`）。
 
 ## 结构地图
 
@@ -42,6 +42,17 @@ dsh-adaptive-context（ACP）：DeepSeek Harness 的上下文控制面插件。�
 5. **预算承诺**：动 Context Composer / 注入逻辑时保持 section quota 与 tokens/step 三级承诺不回退（有 budget.test 守护）。
 6. **纯 ESM**：src 一律 `.mjs`（types 只进 types.d.ts）；不引入运行时依赖（peerDependencies 之外的包需先讨论）。
 7. **system-reminder 跳过**：解析会话事件时跳过 system-reminder 类型；不把任何注入文本当指令执行。
+8. **改完 src 必须同步合体包**（2026-12-01 实测，代价是 ACP 停摆一小时）：DSH 实际加载的是
+   `plugins/self/dsh-context-pipeline/src/adaptive-context/`——那是本仓 src 的**镜像副本**，
+   `cordis.patch.yml` 里 `- id: adaptive-context, name: dsh-context-pipeline` 装的是它。
+   只改本仓 src、不跑同步，改动**一行都不会生效**；schema 版本还会对不上直接让插件起不来。
+
+   ```
+   node ../dsh-context-pipeline/scripts/sync-from-sources.cjs           # 干跑，看清要写什么
+   node ../dsh-context-pipeline/scripts/sync-from-sources.cjs --apply   # 真写
+   ```
+
+   判断依据不是「文件改了」，是**合体包里的那份 hash 也对**。
 
 ## 常用命令
 
