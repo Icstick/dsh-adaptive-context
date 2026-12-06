@@ -534,6 +534,10 @@ export function renderSourceLabelled(items, opts = {}) {
   let bannerShown = false
   for (const cand of items ?? []) {
     const sid = typeof cand.sessionId === 'string' ? cand.sessionId : ''
+    // 2026-12-06：sid 为空 = 来源不明，不能当成「本会话」——否则跨会话/视图来源的候选
+    // 会失去全部出处标记（实战：expression 视图的 style 样本因丢 sessionId，
+    // 被渲染成看不出年代与出处的当前输入）。
+    const unknownOrigin = current !== '' && sid === ''
     const isCross = current !== '' && sid !== '' && sid !== current
     if (isCross && !bannerShown) {
       lines.push(
@@ -542,19 +546,26 @@ export function renderSourceLabelled(items, opts = {}) {
       )
       bannerShown = true
     }
-    const sessionTag = isCross ? ' | session=' + shortSessionId(sid) : ''
+    const sessionTag = isCross ? ' | session=' + shortSessionId(sid) : (unknownOrigin ? ' | src=unknown' : '')
     // 2026-11-08：observation 类带年龄标注。
     // 为什么：观察轨本来就有半衰期衰减（observationHalfLifeDays=30，见中段 utility 计算），
     // 但那是**排序**权重，不是准入阈值——候选只有十几条、配额有 540 token 时全都塞得进去，
     // 于是三个月前的「计划采购 OLED 模块」和今天的结论并列摆着，看不出谁新谁旧。
     // 只标注、不降权也不丢弃：模型自己判断，别替它决定。
     // 阈值 30 天与半衰期同值——过了半衰期就该显式提一句。
+    // 2026-12-06：年龄标注扩到「文风样本」这一种 evidence ——
+    // sourceClass=user_input 且 claimDomain=style 的是历史用户短句（expression 视图的形态），
+    // 它不是事实、会随语感漂移，没有年代就会被当成「当前消息」
+    // （实战：2026-09 的四条被误读作当前批次）。
+    // 其余 evidence 维持原设计「事实不老化、不标」；observation 沿用 30 天阈值。
+    const isStyleSample = cand.sourceClass === 'user_input' && (cand.claimDomain ?? '') === 'style'
     let ageTag = ''
-    if (cand.sourceClass === 'observation' && cand.observedAt) {
+    if (cand.observedAt && (cand.sourceClass === 'observation' || isStyleSample)) {
       const t = new Date(cand.observedAt).getTime()
       if (Number.isFinite(t)) {
         const d = Math.floor(((opts.now ?? Date.now()) - t) / 86400000)
-        if (d >= 30) ageTag = ' | ' + d + 'd'
+        const threshold = cand.sourceClass === 'observation' ? 30 : 1
+        if (d >= threshold) ageTag = ' | ' + d + 'd'
       }
     }
     // B14-1（2026-09-12）：短标签候选（规则）只渲染 `[rule]`——id/domain 元数据对模型无用，

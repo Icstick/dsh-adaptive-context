@@ -283,6 +283,10 @@ export function viewRowToCandidate(r, fallbackScopeId) {
     sensitivity: r.sensitivity ?? 'private',
     state: 'active',
     scopeId: r.scopeId ?? fallbackScopeId,
+    // 2026-12-06：视图行本来带 sessionId，转候选时丢了 → renderSourceLabelled 的
+    // isCross 判据（sid !== current）退化成 false，跨会话的 style 样本被渲染成
+    // 看不出年代与出处的「当前输入」。实战：2026-09 的四条短句被当成当前指令。
+    sessionId: r.sessionId,
     observedAt: r.observedAt,
     sourceRef: r.sourceRef ?? {},
     contentHash: r.contentHash,
