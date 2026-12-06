@@ -30,6 +30,19 @@ test('compose 基础：合格候选进入，quarantine 被过滤', () => {
   assert.ok(r.telemetry.retrieved >= 2)
 })
 
+test('跨会话闸门：style 语料放行、普通 user_input 拦截（2026-12-06）', () => {
+  // 补回 sessionId 后，expression 视图的 style 样本从「不可判定」变成「跨会话」，
+  // 默认 non-instructional 策略把它们全按指令拦掉了 —— expression 段直接消失。
+  const other = 'session-other-9999'
+  const cur = 'session-current-1111'
+  const r = compose([
+    ev({ id: 'style1', claimDomain: 'style', content: '再试一下看看', sessionId: other }),
+    ev({ id: 'plain1', claimDomain: 'user_fact', content: '普通跨会话指令', sessionId: other }),
+  ], { currentSessionId: cur, scopeId: 'user-global' })
+  const ids = r.items.map((i) => i.id)
+  assert.ok(ids.includes('style1'), 'style 语料应过跨会话闸门（仍 ×0.3 降权）')
+  assert.ok(!ids.includes('plain1'), '普通 user_input 仍应被跨会话拦截')
+})
 test('compose token 预算：总预算 ≤ MVP_TOTAL_BUDGET', () => {
   const cands = Array.from({ length: 20 }, (_, i) =>
     ev({ id: 'c' + i, content: '这是一个比较长的测试内容'.repeat(10) + i }))

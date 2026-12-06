@@ -307,9 +307,15 @@ export function compose(rawCandidates, opts = {}) {
       // 只是那一次会话里的结论，放进别的会话等于拿别人的上下文套近乎。
       // 多会话来源才按「稳定画像」放行（仍降权）。
       const singleSessionObservation = crossSourceSessions !== null && crossSourceSessions.length <= 1
-      const instructional = cand.sourceClass === 'user_input'
+      // 2026-12-06：style 域的 user_input 是「文风语料」，不是「跨会话指令」。
+      // expression 段的设计前提就是拿别的会话里她说过的话当语感参考；
+      // 把它按指令拦掉会让整个段空掉（实测：补回 sessionId 后四条样本全被
+      // cross-session-instructional 丢弃，expression 段消失）。
+      // 仍走 crossSession ×0.3 降权，与其它跨会话内容同待遇。
+      const isStyleCorpus = (cand.claimDomain ?? '') === 'style'
+      const instructional = !isStyleCorpus && (cand.sourceClass === 'user_input'
         || cand.sourceClass === 'user_correction'
-        || singleSessionObservation
+        || singleSessionObservation)
 
       if (policy === 'non-instructional' && instructional) {
         telemetry.dropped.push({
