@@ -83,11 +83,11 @@ test('renderSourceLabelled：observation 过半衰期带年龄标注，evidence 
   const obs = (over) => ({ sourceClass: 'observation', claimDomain: 'user_preference', content: 'x', ...over })
   const fresh = obs({ id: 'obs_fresh', observedAt: '2026-10-20T00:00:00Z' }) // 19 天
   const old = obs({ id: 'obs_old', observedAt: '2026-04-20T00:00:00Z' })     // 202 天
-  const evi = { id: 'ev_old', sourceClass: 'evidence', claimDomain: 'style', content: 'y', observedAt: '2026-01-01T00:00:00Z' }
+  const evi = { id: 'ev_old', sourceClass: 'evidence', claimDomain: 'experience', content: 'y', observedAt: '2026-01-01T00:00:00Z' }
   const s = renderSourceLabelled([fresh, old, evi], { now })
   assert.ok(s.includes('[acp:observation | id=obs_fresh | domain=user_preference]'), '未过半衰期不标')
   assert.ok(s.includes('| 202d]'), '过半衰期标天数')
-  assert.ok(s.includes('[acp:evidence | id=ev_old | domain=style]'), '证据是事实、不老化，不标年龄')
+  assert.ok(s.includes('[acp:evidence | id=ev_old | domain=experience]'), '证据是事实、不老化，不标年龄')
 })
 
 test('estimateTokens 中英分算（2026-09-02：旧 0.7 系数对中文低估 30-40%）', () => {
@@ -338,23 +338,30 @@ test('renderSourceLabelled：跨会话条目带 session 短码与一次性引导
   assert.ok(s.includes('session=other-se'), s)
 })
 
-test('renderSourceLabelled：style 样本带年龄、缺 sessionId 标 src=unknown（2026-12-06）', () => {
-  // 实战背景：expression 视图行转候选时丢了 sessionId，三个月前的 style 样本被渲染成
-  // 看不出年代的「当前输入」，模型把它当成当前消息批次去执行。
+test('renderSourceLabelled：style 样本按引用形态渲染，不冒充消息（2026-12-06）', () => {
+  // 实战：expression 视图行转候选时丢了 sessionId，2026-09 的三条短句被渲染成
+  // `[acp:user_input | id=… | domain=style] 再试一下看看`，与当前消息同形，模型据此去查 build。
   const now = Date.parse('2026-12-06T00:00:00Z')
   const styleOld = {
     id: 'ev_s1', sourceClass: 'user_input', claimDomain: 'style', content: '再试一下看看',
     observedAt: '2026-09-03T00:00:00Z', sessionId: 'session-58f5268c-xxxx',
   }
-  const noSid = {
+  const styleNoSid = {
     id: 'ev_s2', sourceClass: 'user_input', claimDomain: 'style', content: '好！加油！',
     observedAt: '2026-09-13T00:00:00Z',
   }
-  const s = renderSourceLabelled([styleOld, noSid], { currentSessionId: 'session-cur-9999', now })
-  assert.ok(s.includes('不是当前用户的指令'), '跨会话条目带一次性引导语')
-  assert.ok(s.includes('| session=58f5268c'), '带会话短码')
-  assert.ok(/\| \d+d\]/.test(s), 'style 样本带年龄（94d / 84d）')
-  assert.ok(s.includes('| src=unknown'), '缺 sessionId 的条目标来源不明，不许冒充本会话')
+  const s = renderSourceLabelled([styleOld, styleNoSid], { currentSessionId: 'session-cur-9999', now })
+  assert.ok(s.startsWith('[acp:expression] 以下是她过去的说话样本'), 'expression 段有引导语')
+  assert.ok(s.includes('- 「再试一下看看」（94d）'), '按引用形态渲染并带天数')
+  assert.ok(s.includes('- 「好！加油！」（84d）'), '缺 sessionId 的样本同样按引用形态')
+  assert.ok(!s.includes('[acp:user_input'), '不再渲染成消息形态')
+})
+
+test('renderSourceLabelled：非 style 候选缺 sessionId 仍标 src=unknown（2026-12-06）', () => {
+  const now = Date.parse('2026-12-06T00:00:00Z')
+  const noSid = { id: 'ev_x', sourceClass: 'user_input', claimDomain: 'experience', content: '内容', observedAt: '2026-12-01T00:00:00Z' }
+  const s = renderSourceLabelled([noSid], { currentSessionId: 'session-cur-9999', now })
+  assert.ok(s.includes('| src=unknown'), '缺 sessionId 标来源不明')
 })
 test('renderSourceLabelled：无 currentSessionId 时维持原格式（无引导语无标签）', () => {
   const s = renderSourceLabelled([sev({ id: 'a', content: '内容', sessionId: 'x-session' })])
